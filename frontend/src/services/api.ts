@@ -2,6 +2,14 @@ import { Auction, Bid, TrendingAuction, UserRecommendation, FraudAlert, User, Au
 
 const API_BASE = '/api';
 
+function authHeaders(): HeadersInit {
+  const token = localStorage.getItem('nova_token');
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
 async function safeJsonParse(res: Response) {
   const text = await res.text();
   if (!text) {
@@ -119,7 +127,7 @@ export const api = {
   }): Promise<Auction> {
     const res = await fetch(`${API_BASE}/auctions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(),
       body: JSON.stringify(data),
     });
     const result = await safeJsonParse(res);
@@ -132,8 +140,8 @@ export const api = {
   async placeBid(auctionId: string, bidder: string, amount: number) {
     const res = await fetch(`${API_BASE}/auctions/${auctionId}/bid`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bidder, amount }),
+      headers: authHeaders(),
+      body: JSON.stringify({ amount }),
     });
     const data = await safeJsonParse(res);
     if (!res.ok) {

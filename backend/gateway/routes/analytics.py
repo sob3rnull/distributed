@@ -6,10 +6,12 @@ from pymongo import MongoClient
 
 router = APIRouter(prefix="/api/analytics", tags=["Analytics"])
 
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+mongo_client = MongoClient(MONGO_URI)
+
+
 def get_db():
-    mongo_uri = os.getenv("MONGO_URI", "mongodb://localhost:27017")
-    client = MongoClient(mongo_uri)
-    return client["auction_db"]
+    return mongo_client["auction_db"]
 
 
 @router.get("/trending", summary="Get top trending auctions computed by PySpark")

@@ -10,7 +10,7 @@ import { AuthModal } from './components/AuthModal';
 import { LoginPage } from './components/LoginPage';
 import { Auction, WebSocketMessage, User } from './types';
 import { api } from './services/api';
-import { wsClient } from './services/websocket';
+import { globalWsClient } from './services/websocket';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'auctions' | 'analytics' | 'architecture'>('auctions');
@@ -42,9 +42,9 @@ export const App: React.FC = () => {
     loadAuctions();
 
     // Connect to global WebSocket feed
-    wsClient.connect();
+    globalWsClient.connect();
 
-    const unsubscribe = wsClient.subscribe((msg: WebSocketMessage) => {
+    const unsubscribe = globalWsClient.subscribe((msg: WebSocketMessage) => {
       if (msg.type === 'NEW_BID' && msg.updated_auction) {
         setAuctions((prev) =>
           prev.map((a) => (a.id === msg.updated_auction?.id ? msg.updated_auction : a))
@@ -56,7 +56,7 @@ export const App: React.FC = () => {
 
     return () => {
       unsubscribe();
-      wsClient.disconnect();
+      globalWsClient.disconnect();
     };
   }, [loadAuctions]);
 

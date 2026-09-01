@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Clock, User as UserIcon, Flame, ArrowUpRight, ShieldCheck, Radio, AlertCircle, Sparkles, LogIn, Shield } from 'lucide-react';
 import { Auction, Bid, WebSocketMessage, User } from '../types';
 import { api } from '../services/api';
-import { wsClient } from '../services/websocket';
+import { auctionWsClient } from '../services/websocket';
 
 interface AuctionDetailModalProps {
   auction: Auction;
@@ -46,9 +46,9 @@ export const AuctionDetailModal: React.FC<AuctionDetailModalProps> = ({
 
   // 2. Connect to WebSocket room for this auction
   useEffect(() => {
-    wsClient.connect(auction.id);
+    auctionWsClient.connect(auction.id);
 
-    const unsubscribe = wsClient.subscribe((msg: WebSocketMessage) => {
+    const unsubscribe = auctionWsClient.subscribe((msg: WebSocketMessage) => {
       if (msg.type === 'NEW_BID' && msg.auction_id === auction.id) {
         setFlashNewBid(true);
         setTimeout(() => setFlashNewBid(false), 1200);
@@ -75,7 +75,7 @@ export const AuctionDetailModal: React.FC<AuctionDetailModalProps> = ({
 
     return () => {
       unsubscribe();
-      wsClient.disconnect();
+      auctionWsClient.disconnect();
     };
   }, [auction.id]);
 

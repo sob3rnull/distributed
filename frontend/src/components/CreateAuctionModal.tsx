@@ -41,6 +41,10 @@ export const CreateAuctionModal: React.FC<CreateAuctionModalProps> = ({
       onOpenAuth('login');
       return;
     }
+    if (!isManager) {
+      setError('Only Manager accounts can publish auctions.');
+      return;
+    }
     if (!title.trim() || startPrice <= 0) {
       setError('Please provide a valid title and starting price.');
       return;
@@ -222,7 +226,7 @@ export const CreateAuctionModal: React.FC<CreateAuctionModalProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !isManager}
               className="w-full py-3 rounded-xl bg-gradient-to-r from-purple-500 via-indigo-600 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white font-bold text-sm shadow-lg shadow-purple-500/25 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
             >
               <Plus className="w-4 h-4" />

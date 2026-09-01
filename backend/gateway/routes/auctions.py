@@ -1,12 +1,15 @@
-from typing import Optional, List
-from fastapi import APIRouter, HTTPException, Query
+from typing import Any, Dict, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 try:
     from backend.gateway.grpc_client import grpc_pool
+    from backend.gateway.routes.auth import get_current_user, require_manager
     from backend.gateway.websocket_manager import ws_manager
 except ImportError:
     from grpc_client import grpc_pool
+    from routes.auth import get_current_user, require_manager
     from websocket_manager import ws_manager
 
 router = APIRouter(prefix="/api/auctions", tags=["Auctions"])
@@ -22,14 +25,17 @@ class CreateAuctionRequest(BaseModel):
 
 
 class PlaceBidRequest(BaseModel):
-    bidder: str = Field(..., example="alice_collector")
     amount: float = Field(..., gt=0, example=1600.0)
 
 
 @router.post("", summary="Create a new auction")
-async def create_auction(req: CreateAuctionRequest):
+async def create_auction(
+    req: CreateAuctionRequest,
+    current_user: Dict[str, Any] = Depends(require_manager)
+):
     try:
-        auction = grpc_pool.create_auction(
+        auction = await run_in_threadpool(
+            grpc_pool.create_auction,
             title=req.title,
             description=req.description,
             category=req.category,
@@ -45,6 +51,8 @@ async def create_auction(req: CreateAuctionRequest):
             {"type": "AUCTION_CREATED", "auction": auction}
         )
         return auction
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -55,7 +63,7 @@ async def list_auctions(
     limit: int = Query(50, ge=1, le=200)
 ):
     try:
-        auctions = grpc_pool.list_all_auctions(status=status, limit=limit)
+        auctions = await run_in_threadpool(grpc_pool.list_all_auctions, status=status, limit=limit)
         return {"total": len(auctions), "auctions": auctions}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -63,15 +71,25 @@ async def list_auctions(
 
 @router.get("/{auction_id}", summary="Get auction details by ID")
 async def get_auction(auction_id: str):
-    auction = grpc_pool.get_auction(auction_id)
+    auction = await run_in_threadpool(grpc_pool.get_auction, auction_id)
     if not auction:
         raise HTTPException(status_code=404, detail="Auction not found")
     return auction
 
 
 @router.post("/{auction_id}/bid", summary="Place a bid on an auction via gRPC")
-async def place_bid(auction_id: str, req: PlaceBidRequest):
-    res = grpc_pool.place_bid(auction_id=auction_id, bidder=req.bidder, amount=req.amount)
+async def place_bid(
+    auction_id: str,
+    req: PlaceBidRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user)
+):
+    bidder = current_user["username"]
+    res = await run_in_threadpool(
+        grpc_pool.place_bid,
+        auction_id=auction_id,
+        bidder=bidder,
+        amount=req.amount
+    )
     
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("message", "Bid failed"))
@@ -81,7 +99,7 @@ async def place_bid(auction_id: str, req: PlaceBidRequest):
         {
             "type": "NEW_BID",
             "auction_id": auction_id,
-            "bidder": req.bidder,
+            "bidder": bidder,
             "amount": req.amount,
             "timestamp": res.get("timestamp"),
             "current_price": res.get("current_price"),
@@ -94,5 +112,5 @@ async def place_bid(auction_id: str, req: PlaceBidRequest):
 
 @router.get("/{auction_id}/bids", summary="List recent bids for an auction")
 async def list_bids(auction_id: str, limit: int = Query(50, ge=1, le=100)):
-    bids = grpc_pool.list_bids(auction_id=auction_id, limit=limit)
+    bids = await run_in_threadpool(grpc_pool.list_bids, auction_id=auction_id, limit=limit)
     return {"auction_id": auction_id, "total": len(bids), "bids": bids}

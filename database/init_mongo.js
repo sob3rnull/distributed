@@ -23,6 +23,9 @@ db.bids.createIndex({ "bidder": 1 });
 db.events.createIndex({ "event_type": 1, "timestamp": -1 });
 db.events.createIndex({ "auction_id": 1 });
 
+db.users.createIndex({ "username": 1 }, { unique: true });
+db.users.createIndex({ "email": 1 }, { unique: true });
+
 db.analytics_trending.createIndex({ "trending_score": -1 });
 db.analytics_recommendations.createIndex({ "bidder": 1 }, { unique: true });
 

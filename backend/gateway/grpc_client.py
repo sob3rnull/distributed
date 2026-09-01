@@ -1,9 +1,15 @@
+import time
 import os
 import sys
 import hashlib
+import logging
 from typing import Dict, List, Optional, Any
+from bson import ObjectId
 import grpc
-from pymongo import MongoClient
+from pymongo import MongoClient, ReturnDocument
+
+logger = logging.getLogger(__name__)
+
 
 # Add local path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -94,7 +100,7 @@ class GrpcShardClientPool:
         }
         res = db["auctions"].insert_one(doc)
         doc["_id"] = str(res.inserted_id)
-        return doc
+        return self._mongo_auction_to_dict(doc)
 
     def get_auction(self, auction_id: str, shard_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
         shards_to_try = []
@@ -120,15 +126,13 @@ class GrpcShardClientPool:
 
         # Fallback: direct MongoDB read
         try:
-            from bson import ObjectId
             client = MongoClient(self.mongo_uri)
             oid = ObjectId(auction_id) if ObjectId.is_valid(auction_id) else auction_id
             doc = client["auction_db"]["auctions"].find_one({"_id": oid})
             if doc:
-                doc["_id"] = str(doc["_id"])
-                return doc
-        except Exception:
-            pass
+                return self._mongo_auction_to_dict(doc)
+        except Exception as e:
+            logger.exception("MongoDB get_auction fallback failed for auction %s", auction_id)
 
         return None
 
@@ -164,10 +168,94 @@ class GrpcShardClientPool:
             except Exception as e:
                 print(f"[Gateway] gRPC placeBid failed: {e}")
 
-        # Fallback to direct DB logic
-        from shard.db import Database
-        db_handler = Database(mongo_uri=self.mongo_uri)
-        return db_handler.place_bid(auction_id, bidder, amount, actual_shard)
+        # Fallback to direct MongoDB logic. The gateway Docker image does not
+        # include backend/shard, so this must not import shard.db.
+        try:
+            now = int(time.time() * 1000)
+            oid = ObjectId(auction_id) if ObjectId.is_valid(auction_id) else auction_id
+            client = MongoClient(self.mongo_uri)
+            db = client["auction_db"]
+            auctions = db["auctions"]
+            bids = db["bids"]
+            events = db["events"]
+
+            current_doc = auctions.find_one({"_id": oid})
+            if not current_doc:
+                return {"success": False, "message": "Auction not found."}
+
+            if current_doc.get("status") != "ACTIVE" or now >= current_doc.get("end_time", 0):
+                if current_doc.get("status") == "ACTIVE":
+                    auctions.update_one({"_id": oid}, {"$set": {"status": "ENDED"}})
+                return {"success": False, "message": "Auction has already ended."}
+
+            current_price = current_doc.get("current_price", 0.0)
+            if amount <= current_price:
+                return {
+                    "success": False,
+                    "message": f"Bid amount (${amount:.2f}) must be higher than current price (${current_price:.2f}).",
+                    "current_price": current_price,
+                    "highest_bidder": current_doc.get("highest_bidder", "")
+                }
+
+            updated_doc = auctions.find_one_and_update(
+                {
+                    "_id": oid,
+                    "status": "ACTIVE",
+                    "end_time": {"$gt": now},
+                    "current_price": {"$lt": amount}
+                },
+                {
+                    "$set": {
+                        "current_price": amount,
+                        "highest_bidder": bidder
+                    },
+                    "$inc": {"total_bids": 1}
+                },
+                return_document=ReturnDocument.AFTER
+            )
+
+            if not updated_doc:
+                fresh = auctions.find_one({"_id": oid})
+                curr_p = fresh.get("current_price", 0.0) if fresh else amount
+                return {
+                    "success": False,
+                    "message": f"Concurrent bid detected. Current price is now ${curr_p:.2f}.",
+                    "current_price": curr_p,
+                    "highest_bidder": fresh.get("highest_bidder", "") if fresh else ""
+                }
+
+            updated_auction = self._mongo_auction_to_dict(updated_doc)
+
+            bid_doc = {
+                "auction_id": str(oid),
+                "bidder": bidder,
+                "amount": amount,
+                "timestamp": now,
+                "shard_id": actual_shard
+            }
+            bids.insert_one(bid_doc)
+
+            events.insert_one({
+                "event_type": "BID_PLACED",
+                "auction_id": str(oid),
+                "bidder": bidder,
+                "amount": amount,
+                "category": updated_doc.get("category", "General"),
+                "shard_id": actual_shard,
+                "timestamp": now
+            })
+
+            return {
+                "success": True,
+                "message": "Bid accepted successfully!",
+                "current_price": amount,
+                "highest_bidder": bidder,
+                "timestamp": now,
+                "updated_auction": updated_auction
+            }
+        except Exception as e:
+            print(f"[Gateway] direct DB placeBid fallback failed: {e}")
+            return {"success": False, "message": "Bid failed while shard was unavailable."}
 
     def list_bids(self, auction_id: str, limit: int = 50, shard_id: Optional[int] = None) -> List[Dict[str, Any]]:
         auction = self.get_auction(auction_id, shard_id)
@@ -199,14 +287,17 @@ class GrpcShardClientPool:
             cursor = client["auction_db"]["bids"].find({"auction_id": str(auction_id)}).sort("timestamp", -1).limit(limit)
             results = []
             for b in cursor:
-                b["_id"] = str(b["_id"])
+                b["id"] = str(b["_id"])
+                del b["_id"]
                 results.append(b)
             return results
-        except Exception:
+        except Exception as e:
+            logger.exception("MongoDB list_bids fallback failed for auction %s", auction_id)
             return []
 
     def list_all_auctions(self, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
         all_auctions = []
+        failed_shards = []
         # Query gRPC Shards
         for sid, stub in self.stubs.items():
             try:
@@ -219,22 +310,28 @@ class GrpcShardClientPool:
                 for a in res.auctions:
                     all_auctions.append(self._proto_auction_to_dict(a))
             except Exception as e:
-                pass
+                failed_shards.append(sid)
+                logger.exception("Failed to list auctions from shard %s", sid)
 
-        # If gRPC shards returned empty or unreachable, fallback to MongoDB directly
-        if not all_auctions:
+        # If any shard failed, query MongoDB for that missing shard's data.
+        if failed_shards or not all_auctions:
             try:
                 client = MongoClient(self.mongo_uri)
                 query = {}
                 if status:
                     query["status"] = status
+                if failed_shards:
+                    query["shard_id"] = {"$in": failed_shards}
+
+                seen_ids = {a.get("id") for a in all_auctions}
                 cursor = client["auction_db"]["auctions"].find(query).sort("created_at", -1).limit(limit)
                 for doc in cursor:
-                    doc["id"] = str(doc["_id"])
-                    del doc["_id"]
-                    all_auctions.append(doc)
+                    auction = self._mongo_auction_to_dict(doc)
+                    if auction["id"] not in seen_ids:
+                        seen_ids.add(auction["id"])
+                        all_auctions.append(auction)
             except Exception as e:
-                print(f"[Gateway] DB fallback query error: {e}")
+                logger.exception("MongoDB list_all_auctions fallback failed")
 
         all_auctions.sort(key=lambda x: x.get("start_time", 0), reverse=True)
         return all_auctions[:limit]
@@ -254,6 +351,13 @@ class GrpcShardClientPool:
             "shard_id": p.shard_id,
             "total_bids": p.total_bids
         }
+
+    def _mongo_auction_to_dict(self, doc: Dict[str, Any]) -> Dict[str, Any]:
+        auction = dict(doc)
+        if "_id" in auction:
+            auction["id"] = str(auction["_id"])
+            del auction["_id"]
+        return auction
 
 
 # Global singleton instance

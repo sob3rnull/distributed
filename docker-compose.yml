@@ -51,6 +51,7 @@ services:
     environment:
       - SHARD_HOSTS=shard1:50051,shard2:50052
       - MONGO_URI=mongodb://mongodb:27017
+      - AUTH_SECRET=${AUTH_SECRET:-dev-secret-change-me}
       - PORT=8000
     ports:
       - "8000:8000"

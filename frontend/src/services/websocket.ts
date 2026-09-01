@@ -77,4 +77,5 @@ class WebSocketClient {
   }
 }
 
-export const wsClient = new WebSocketClient();
+export const globalWsClient = new WebSocketClient();
+export const auctionWsClient = new WebSocketClient();
