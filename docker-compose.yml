@@ -9,6 +9,18 @@ services:
       - ./database/init_mongo.js:/docker-entrypoint-initdb.d/init_mongo.js:ro
     restart: unless-stopped
 
+  seed:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gateway
+    container_name: auction_seed
+    depends_on:
+      - mongodb
+    environment:
+      - MONGO_URI=mongodb://mongodb:27017
+    command: ["python", "/app/database/seed.py"]
+    restart: "no"
+
   shard1:
     build:
       context: .
@@ -45,9 +57,14 @@ services:
       dockerfile: docker/Dockerfile.gateway
     container_name: auction_fastapi_gateway
     depends_on:
-      - mongodb
-      - shard1
-      - shard2
+      mongodb:
+        condition: service_started
+      seed:
+        condition: service_completed_successfully
+      shard1:
+        condition: service_started
+      shard2:
+        condition: service_started
     environment:
       - SHARD_HOSTS=shard1:50051,shard2:50052
       - MONGO_URI=mongodb://mongodb:27017

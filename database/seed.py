@@ -9,6 +9,14 @@ def hash_pass(p):
 def seed_database():
     mongo_uri = os.getenv("MONGO_URI", "mongodb://localhost:27017")
     client = MongoClient(mongo_uri)
+    for attempt in range(30):
+        try:
+            client.admin.command("ping")
+            break
+        except Exception:
+            if attempt == 29:
+                raise
+            time.sleep(1)
     db = client["auction_db"]
 
     print(f"[*] Seeding MongoDB at {mongo_uri}...")

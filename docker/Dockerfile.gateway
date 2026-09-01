@@ -4,10 +4,14 @@ WORKDIR /app
 
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+COPY analytics/requirements.txt /tmp/analytics-requirements.txt
+RUN pip install --no-cache-dir -r /tmp/analytics-requirements.txt
 
-# Copy proto and gateway backend
+# Copy proto, gateway backend, analytics runner, and seed script
 COPY proto/ /app/proto/
 COPY backend/gateway/ /app/
+COPY analytics/ /app/analytics/
+COPY database/ /app/database/
 
 RUN python -m grpc_tools.protoc -I/app/proto --python_out=/app/generated --grpc_python_out=/app/generated /app/proto/auction.proto && \
     sed -i 's/import auction_pb2 as auction__pb2/from . import auction_pb2 as auction__pb2/' /app/generated/auction_pb2_grpc.py

@@ -31,6 +31,8 @@ def compute_user_recommendations():
         recommended_items = []
 
         for aid, a in auctions.items():
+            if aid in bidder_auctions:
+                continue
             if a.get("status") == "ACTIVE" and a.get("category") in preferred_categories:
                 recommended_items.append({
                     "auction_id": aid,

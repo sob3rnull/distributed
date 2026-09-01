@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from pymongo import MongoClient
@@ -39,6 +40,7 @@ async def get_recommendations(bidder: str, limit: int = Query(5, ge=1, le=20)):
             return {"bidder": bidder, "preferred_categories": ["Electronics", "Watches & Luxury", "Gaming & Tech"], "recommendations": []}
         
         doc["_id"] = str(doc["_id"])
+        doc["recommendations"] = doc.get("recommendations", [])[:limit]
         return doc
     except Exception as e:
         return {"bidder": bidder, "recommendations": [], "error": str(e)}
@@ -62,11 +64,22 @@ async def get_fraud_alerts(limit: int = Query(20, ge=1, le=100)):
 @router.post("/trigger", summary="Trigger PySpark analytics batch job")
 async def trigger_analytics_job():
     try:
-        root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-        script_path = os.path.join(root_dir, "analytics", "run_all.py")
+        route_dir = os.path.dirname(__file__)
+        candidate_roots = [
+            os.path.abspath(os.path.join(route_dir, "..", "..", "..")),
+            os.path.abspath(os.path.join(route_dir, "..")),
+        ]
+        script_path = next(
+            (
+                os.path.join(root, "analytics", "run_all.py")
+                for root in candidate_roots
+                if os.path.exists(os.path.join(root, "analytics", "run_all.py"))
+            ),
+            None,
+        )
         
-        if os.path.exists(script_path):
-            proc = subprocess.Popen(["python", script_path, "--once"], cwd=os.path.dirname(script_path))
+        if script_path:
+            subprocess.Popen([sys.executable, script_path, "--once"], cwd=os.path.dirname(script_path))
             return {"status": "success", "message": "PySpark analytics pipeline triggered in background."}
         else:
             return {"status": "warning", "message": "Analytics runner script not found at path."}

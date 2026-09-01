@@ -190,8 +190,13 @@ class Database:
         results = []
         now = self._now_millis()
         for doc in cursor:
+            doc_id = doc["_id"]
             doc["_id"] = str(doc["_id"])
             if doc.get("status") == "ACTIVE" and now >= doc.get("end_time", 0):
+                self.auctions.update_one(
+                    {"_id": doc_id, "status": "ACTIVE"},
+                    {"$set": {"status": "ENDED"}}
+                )
                 doc["status"] = "ENDED"
             results.append(doc)
         return results

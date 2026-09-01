@@ -7,7 +7,9 @@ try:
     from backend.gateway.grpc_client import grpc_pool
     from backend.gateway.routes.auth import get_current_user, require_manager
     from backend.gateway.websocket_manager import ws_manager
-except ImportError:
+except ModuleNotFoundError as exc:
+    if exc.name != "backend":
+        raise
     from grpc_client import grpc_pool
     from routes.auth import get_current_user, require_manager
     from websocket_manager import ws_manager

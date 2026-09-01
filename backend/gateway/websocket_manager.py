@@ -31,7 +31,7 @@ class WebSocketManager:
         
         if auction_id in self.auction_rooms:
             dead_sockets = set()
-            for ws in self.auction_rooms[auction_id]:
+            for ws in list(self.auction_rooms[auction_id]):
                 try:
                     await ws.send_text(payload)
                 except Exception:
@@ -40,7 +40,7 @@ class WebSocketManager:
                 self.auction_rooms[auction_id].discard(ws)
 
         dead_global = set()
-        for ws in self.global_subscribers:
+        for ws in list(self.global_subscribers):
             try:
                 await ws.send_text(payload)
             except Exception:

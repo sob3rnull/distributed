@@ -1,6 +1,7 @@
 fastapi
 uvicorn
-grpcio
-grpcio-tools
+grpcio>=1.83.1
+grpcio-tools>=1.83.1
+protobuf>=7.35.1
 pymongo
 pydantic

@@ -9,6 +9,7 @@ import grpc
 from pymongo import MongoClient, ReturnDocument
 
 logger = logging.getLogger(__name__)
+GRPC_TIMEOUT_SECONDS = float(os.getenv("GRPC_TIMEOUT_SECONDS", "3"))
 
 
 # Add local path
@@ -61,7 +62,8 @@ class GrpcShardClientPool:
         target_shard: Optional[int] = None
     ) -> Dict[str, Any]:
         if not target_shard or target_shard < 1 or target_shard > self.num_shards:
-            target_shard = (abs(hash(title)) % self.num_shards) + 1
+            hash_val = int(hashlib.md5(title.encode("utf-8")).hexdigest(), 16)
+            target_shard = (hash_val % self.num_shards) + 1
 
         stub = self.get_stub(target_shard)
         if stub:
@@ -74,7 +76,7 @@ class GrpcShardClientPool:
                     duration_seconds=int(duration_seconds),
                     shard_id=target_shard
                 )
-                proto_res = stub.CreateAuction(req)
+                proto_res = stub.CreateAuction(req, timeout=GRPC_TIMEOUT_SECONDS)
                 if proto_res and proto_res.id:
                     return self._proto_auction_to_dict(proto_res)
             except Exception as e:
@@ -118,7 +120,7 @@ class GrpcShardClientPool:
                 stub = self.get_stub(sid)
                 if stub:
                     req = auction_pb2.GetAuctionRequest(auction_id=auction_id, shard_id=sid)
-                    res = stub.GetAuction(req)
+                    res = stub.GetAuction(req, timeout=GRPC_TIMEOUT_SECONDS)
                     if res and res.id:
                         return self._proto_auction_to_dict(res)
             except Exception:
@@ -152,7 +154,7 @@ class GrpcShardClientPool:
                     amount=float(amount),
                     shard_id=actual_shard
                 )
-                res = stub.PlaceBid(req)
+                res = stub.PlaceBid(req, timeout=GRPC_TIMEOUT_SECONDS)
                 updated_auction_dict = None
                 if res.updated_auction and res.updated_auction.id:
                     updated_auction_dict = self._proto_auction_to_dict(res.updated_auction)
@@ -265,7 +267,7 @@ class GrpcShardClientPool:
         if stub:
             try:
                 req = auction_pb2.ListBidsRequest(auction_id=auction_id, limit=limit, shard_id=actual_shard)
-                res = stub.ListBids(req)
+                res = stub.ListBids(req, timeout=GRPC_TIMEOUT_SECONDS)
                 if res and res.bids:
                     return [
                         {
@@ -306,7 +308,7 @@ class GrpcShardClientPool:
                     status=status or "",
                     limit=limit
                 )
-                res = stub.ListAuctions(req)
+                res = stub.ListAuctions(req, timeout=GRPC_TIMEOUT_SECONDS)
                 for a in res.auctions:
                     all_auctions.append(self._proto_auction_to_dict(a))
             except Exception as e:
@@ -325,7 +327,14 @@ class GrpcShardClientPool:
 
                 seen_ids = {a.get("id") for a in all_auctions}
                 cursor = client["auction_db"]["auctions"].find(query).sort("created_at", -1).limit(limit)
+                now = int(time.time() * 1000)
                 for doc in cursor:
+                    if doc.get("status") == "ACTIVE" and now >= doc.get("end_time", 0):
+                        client["auction_db"]["auctions"].update_one(
+                            {"_id": doc["_id"], "status": "ACTIVE"},
+                            {"$set": {"status": "ENDED"}}
+                        )
+                        doc["status"] = "ENDED"
                     auction = self._mongo_auction_to_dict(doc)
                     if auction["id"] not in seen_ids:
                         seen_ids.add(auction["id"])

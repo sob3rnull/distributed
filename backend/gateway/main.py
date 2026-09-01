@@ -18,7 +18,9 @@ try:
     from backend.gateway.routes.auctions import router as auctions_router
     from backend.gateway.routes.analytics import router as analytics_router
     from backend.gateway.websocket_manager import ws_manager
-except ImportError:
+except ModuleNotFoundError as exc:
+    if exc.name != "backend":
+        raise
     from routes.auth import router as auth_router
     from routes.auctions import router as auctions_router
     from routes.analytics import router as analytics_router
